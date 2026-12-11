@@ -13,6 +13,10 @@ INPUT_DIR.mkdir(parents=True, exist_ok=True)
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 PAGE_IMAGES_DIR.mkdir(parents=True, exist_ok=True)
 
+# Upload limits
+MAX_UPLOAD_MB = 200
+MAX_UPLOAD_BYTES = MAX_UPLOAD_MB * 1024 * 1024
+
 # CRS Defaults
 DEFAULT_EPSG = 32644  # WGS 84 / UTM Zone 44N (Chennai/Tamil Nadu region)
 DEFAULT_CRS_NAME = "WGS 84 / UTM zone 44N"

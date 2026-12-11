@@ -183,12 +183,39 @@ function setupUpload() {
 
 async function uploadFiles(fileList) {
   if (!fileList || !fileList.length) return;
+  const MAX_UPLOAD_BYTES = 200 * 1024 * 1024;
   const formData = new FormData();
-  for (const f of fileList) formData.append('files', f);
+  const clientRejected = [];
+
+  for (const f of fileList) {
+    if (f.size === 0) {
+      clientRejected.push({ filename: f.name, reason: 'File is empty (0 bytes) and cannot be processed.' });
+      continue;
+    }
+    if (f.size > MAX_UPLOAD_BYTES) {
+      const sizeMb = (f.size / (1024 * 1024)).toFixed(1);
+      clientRejected.push({ filename: f.name, reason: `File size (${sizeMb} MB) exceeds the 200 MB upload limit.` });
+      continue;
+    }
+    formData.append('files', f);
+  }
+
+  if (clientRejected.length) {
+    const rejectMsg = clientRejected.map(r =>
+      `<div class="toast-line">❌ <strong>${escapeHtml(r.filename)}</strong> — ${escapeHtml(r.reason)}</div>`
+    ).join('');
+    showToast('error', rejectMsg);
+    clientRejected.forEach(r => appendLog(`[UPLOAD] ❌ ${r.filename} — ${r.reason}`));
+  }
+
+  if (!formData.has('files')) return;
 
   try {
     const res = await fetch('/api/upload/files', { method: 'POST', body: formData });
     const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.detail || `Server returned HTTP ${res.status}`);
+    }
 
     const accepted = data.uploaded || [];
     const rejected = data.rejected || [];
@@ -515,19 +542,39 @@ async function checkPipelineStatus() {
     const res = await fetch('/api/pipeline/status');
     const d = await res.json();
 
-    const fill  = document.getElementById('progress-fill');
-    const pct   = document.getElementById('progress-pct');
-    const stage = document.getElementById('pipeline-stage-text');
-    const btn   = document.getElementById('btn-run-pipeline');
+    const fill     = document.getElementById('progress-fill');
+    const pct      = document.getElementById('progress-pct');
+    const stage    = document.getElementById('pipeline-stage-text');
+    const fileInfo = document.getElementById('pipeline-file-info');
+    const elapsed  = document.getElementById('pipeline-elapsed');
+    const etaEl    = document.getElementById('pipeline-eta');
+    const btn      = document.getElementById('btn-run-pipeline');
 
-    if (fill) fill.style.width = `${d.progress_percent}%`;
-    if (pct) pct.innerText = `${d.progress_percent}%`;
-    if (stage) stage.innerText = d.message || d.current_stage;
+    if (fill) fill.style.width = `${d.progress_percent || 0}%`;
+    if (pct) pct.innerText = `${d.progress_percent || 0}%`;
+    if (stage) stage.innerText = d.message || d.current_stage || 'idle';
+    if (fileInfo) {
+      const filePart = d.current_file ? `${d.current_file}${d.current_page ? ` (p. ${d.current_page})` : ''}` : (d.stage || 'EXECUTION TELEMETRY');
+      const countPart = d.items_total ? ` · ${d.items_done || 0}/${d.items_total}` : '';
+      fileInfo.innerText = `${filePart}${countPart}`;
+    }
+    if (elapsed && d.elapsed_seconds != null) {
+      elapsed.innerText = `Elapsed: ${Number(d.elapsed_seconds).toFixed(1)}s`;
+    }
+    if (etaEl) {
+      if (d.status === 'completed' && d.total_duration_seconds != null) {
+        etaEl.style.color = 'var(--color-emerald)';
+        etaEl.innerText = `Total time: ${Number(d.total_duration_seconds).toFixed(1)}s`;
+      } else {
+        etaEl.style.color = 'var(--color-amber)';
+        etaEl.innerText = d.eta_display || '';
+      }
+    }
 
     if (d.status === 'completed') {
       clearInterval(appState.statusPollInterval);
       if (btn) { btn.disabled = false; btn.innerText = '⚡ Run Pipeline'; }
-      appendLog('✅ Pipeline complete!');
+      appendLog(`✅ Pipeline complete in ${d.total_duration_seconds != null ? Number(d.total_duration_seconds).toFixed(1) + 's' : '—'}!`);
       await loadStats();
       // Show stats row on pipeline page
       const psRow = document.getElementById('pipeline-stats-row');
@@ -1059,38 +1106,72 @@ async function loadInsights() {
 // ── Review Screen ──────────────────────────────────────────────
 async function loadReviewItems() {
   try {
-    const piersRes = await fetch('/api/results/piers?status=Review Required');
-    const piersData = await piersRes.json();
-    const confRes = await fetch('/api/results/conflicts');
-    const confData = await confRes.json();
-
-    const items = [
-      ...piersData.piers.map(p => ({ type: 'Pier', id: p.pier_id, cw: p.carriageway, item: p })),
-      ...confData.conflicts.map(c => ({ type: 'Conflict', id: c.point_id, cw: c.carriageway, item: c }))
-    ];
-    appState.reviewItems = items;
+    const res = await fetch('/api/review/flags');
+    const data = await res.json();
+    const flags = data.flags || [];
+    appState.reviewItems = flags;
 
     const list = document.getElementById('review-list');
     if (!list) return;
 
-    if (!items.length) {
+    if (!flags.length) {
       list.innerHTML = '<div class="empty-state" style="padding:20px 10px;"><p>No flagged items — all records verified.</p></div>';
       return;
     }
 
-    list.innerHTML = items.map((it, idx) => `
-      <div class="review-item" onclick="selectReviewItem(${idx})">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:2px;">
-          <strong style="font-size:12.5px;">${it.type}: ${escapeHtml(it.id)}</strong>
-          <span class="badge badge-amber">${escapeHtml(it.cw)}</span>
+    list.innerHTML = flags.map((fl, idx) => {
+      const statusBadge = fl.status === 'RESOLVED'
+        ? '<span class="badge badge-green">RESOLVED</span>'
+        : '<span class="badge badge-amber">OPEN</span>';
+      return `
+        <div class="review-item" onclick="selectReviewItem(${idx})" style="padding:10px;border:1px solid var(--border-soft);border-radius:8px;margin-bottom:8px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:4px;">
+            <strong style="font-size:12.5px;">${escapeHtml(fl.record_type)}: ${escapeHtml(fl.record_id)}</strong>
+            ${statusBadge}
+          </div>
+          <div style="font-size:11px;color:var(--color-amber);margin-bottom:4px;">⚠ ${escapeHtml(fl.flag_reason)}</div>
+          ${fl.original_value ? `<div style="font-family:var(--font-mono);font-size:10.5px;color:var(--text-dim);margin-bottom:6px;word-break:break-word;">Original: ${escapeHtml(fl.original_value)}</div>` : ''}
+          <div onclick="event.stopPropagation()">
+            <textarea id="flag-desc-${fl.id}" rows="2" placeholder="Describe inspection finding or resolution note..." style="width:100%;font-size:11.5px;padding:6px;border-radius:6px;background:var(--bg-input);color:var(--text);border:1px solid var(--border-soft);margin-bottom:6px;">${escapeHtml(fl.user_description || '')}</textarea>
+            <input type="text" id="flag-corr-${fl.id}" value="${escapeHtml(fl.corrected_value || '')}" placeholder="Optional corrected value override (original preserved)" style="width:100%;font-size:11.5px;padding:6px;border-radius:6px;background:var(--bg-input);color:var(--text);border:1px solid var(--border-soft);margin-bottom:6px;">
+            <div style="display:flex;gap:6px;">
+              <button class="btn btn-secondary btn-sm" onclick="saveFlagReview(${fl.id}, '${fl.status}')">💾 Save</button>
+              ${fl.status === 'OPEN'
+                ? `<button class="btn btn-success btn-sm" onclick="saveFlagReview(${fl.id}, 'RESOLVED')">✓ Resolve</button>`
+                : `<button class="btn btn-secondary btn-sm" onclick="saveFlagReview(${fl.id}, 'OPEN')">↺ Reopen</button>`}
+            </div>
+          </div>
         </div>
-        <div style="font-size:11px;color:var(--text-dim);">${escapeHtml(it.item.notes || it.item.resolution_notes || 'Requires verification')}</div>
-      </div>
-    `).join('');
+      `;
+    }).join('');
 
     selectReviewItem(0);
   } catch (err) {
     console.error('Error loading review items:', err);
+  }
+}
+
+async function saveFlagReview(flagId, newStatus) {
+  const descEl = document.getElementById(`flag-desc-${flagId}`);
+  const corrEl = document.getElementById(`flag-corr-${flagId}`);
+  const user_description = descEl ? descEl.value : '';
+  const corrected_value  = corrEl ? corrEl.value : '';
+
+  try {
+    const res = await fetch(`/api/review/flags/${flagId}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ user_description, corrected_value, status: newStatus }),
+    });
+    if (!res.ok) {
+      const errData = await res.json();
+      throw new Error(errData.detail || 'Failed to save flag review');
+    }
+    showToast('success', `Flag #${flagId} updated (${newStatus}).`);
+    await loadReviewItems();
+    await loadStats();
+  } catch (err) {
+    showToast('error', `Review save failed: ${err.message}`);
   }
 }
 
@@ -1103,14 +1184,11 @@ function selectReviewItem(idx) {
     el.classList.toggle('selected', i === idx);
   });
 
-  document.getElementById('review-selected-label').innerText = `${selected.type} ${selected.id} (${selected.cw})`;
+  document.getElementById('review-selected-label').innerText = `${selected.record_type} ${selected.record_id} (${selected.status})`;
 
-  if (selected.type === 'Pier') {
-    const p = selected.item;
-    document.getElementById('edit-height').value = p.pier_height || '';
-    document.getElementById('edit-width').value  = p.pier_width  || '';
-    document.getElementById('edit-notes').value  = p.notes       || '';
-    inspectPier(p.carriageway, p.pier_id);
+  if (selected.record_type === 'Pier' && selected.record_id.includes('::')) {
+    const [cw, pid] = selected.record_id.split('::');
+    inspectPier(cw, pid);
   }
 }
 
@@ -1567,4 +1645,6 @@ window.closePierModal = closePierModal;
 window.closePreviewModal = closePreviewModal;
 window.quickPrompt = quickPrompt;
 window.savePierReview = savePierReview;
+window.saveFlagReview = saveFlagReview;
+window.selectReviewItem = selectReviewItem;
 

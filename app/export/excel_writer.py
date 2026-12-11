@@ -72,6 +72,27 @@ def create_excel_export(output_filename: str = "Flyover_3D_Master_Model.xlsx") -
                     max_len = max(max_len, min(len(val_str), 45))
             ws.column_dimensions[col_letter].width = max(max_len + 3, 12)
 
+    # Fetch review notes & overrides keyed by (record_type, record_id) for audit trail
+    cursor.execute("""
+        SELECT record_type, record_id, flag_reason, user_description, corrected_value, status
+        FROM flag_reviews
+        ORDER BY id ASC
+    """)
+    review_map = {}
+    for rv in cursor.fetchall():
+        key = (rv["record_type"], rv["record_id"])
+        note_parts = []
+        if rv["user_description"]:
+            note_parts.append(f"[{rv['status']}] {rv['flag_reason']}: {rv['user_description']}")
+        elif rv["flag_reason"]:
+            note_parts.append(f"[{rv['status']}] {rv['flag_reason']}")
+        existing = review_map.get(key, {"notes": [], "override": ""})
+        if note_parts:
+            existing["notes"].extend(note_parts)
+        if rv["corrected_value"]:
+            existing["override"] = rv["corrected_value"]
+        review_map[key] = existing
+
     # -------------------------------------------------------------
     # Sheet 1: 3D_Pier_Master_Catalog
     # -------------------------------------------------------------
@@ -83,7 +104,8 @@ def create_excel_export(output_filename: str = "Flyover_3D_Master_Model.xlsx") -
         "Footing Length (m)", "Footing Width (m)", "Pier Cap Width (mm)",
         "Pier Cap Center Depth (mm)", "Pier Cap Tip Depth (mm)", "Pier Cap Cantilever (mm)",
         "Pier Shaft Width (mm)", "Pier Shaft Thickness (mm)", "Pedestal Height (mm)",
-        "Bearing Offset (mm)", "Source CAD", "Status", "Engineering Notes"
+        "Bearing Offset (mm)", "Source CAD", "Status", "Engineering Notes",
+        "Review Notes", "Corrected Override"
     ]
     apply_header_styles(ws_piers, pier_headers, header_navy)
     
@@ -99,6 +121,9 @@ def create_excel_export(output_filename: str = "Flyover_3D_Master_Model.xlsx") -
     """)
     for r_idx, row in enumerate(cursor.fetchall(), start=2):
         row_data = list(row)
+        rv_info = review_map.get(("Pier", f"{row[0]}::{row[1]}"), {})
+        row_data.append(" | ".join(rv_info.get("notes", [])))
+        row_data.append(rv_info.get("override", ""))
         ws_piers.append(row_data)
         for c_idx in range(1, len(row_data) + 1):
             cell = ws_piers.cell(row=r_idx, column=c_idx)
@@ -135,7 +160,8 @@ def create_excel_export(output_filename: str = "Flyover_3D_Master_Model.xlsx") -
     ws_points = wb.create_sheet(title="3D_Footing_Polygons")
     point_headers = [
         "Carriageway", "Pier ID", "Corner Point ID", "Easting (X)", "Northing (Y)",
-        "Source CAD Drawing", "Sheet Number", "Status", "Verification Notes"
+        "Source CAD Drawing", "Sheet Number", "Status", "Verification Notes",
+        "Review Notes", "Corrected Override"
     ]
     apply_header_styles(ws_points, point_headers, header_slate)
     
@@ -147,6 +173,9 @@ def create_excel_export(output_filename: str = "Flyover_3D_Master_Model.xlsx") -
     """)
     for r_idx, row in enumerate(cursor.fetchall(), start=2):
         row_data = list(row)
+        rv_info = review_map.get(("CornerPoint", f"{row[0]}::{row[2]}"), {})
+        row_data.append(" | ".join(rv_info.get("notes", [])))
+        row_data.append(rv_info.get("override", ""))
         ws_points.append(row_data)
         for c_idx in range(1, len(row_data) + 1):
             cell = ws_points.cell(row=r_idx, column=c_idx)

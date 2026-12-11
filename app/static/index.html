@@ -2098,9 +2098,13 @@ tr:hover td {
           <div class="progress-track">
             <div class="progress-fill" id="progress-fill"></div>
           </div>
-          <div style="display:flex;justify-content:space-between;font-family:var(--font-mono);font-size:11.5px;color:var(--text-muted);margin-bottom:14px;">
-            <span>EXECUTION TELEMETRY</span>
-            <span id="progress-pct" style="color:var(--color-primary);font-weight:700;">0%</span>
+          <div style="display:flex;justify-content:space-between;align-items:center;font-family:var(--font-mono);font-size:11.5px;color:var(--text-muted);margin-bottom:14px;gap:12px;flex-wrap:wrap;">
+            <span id="pipeline-file-info">EXECUTION TELEMETRY</span>
+            <div style="display:flex;gap:16px;align-items:center;">
+              <span id="pipeline-elapsed" style="color:var(--text-secondary);">Elapsed: 0.0s</span>
+              <span id="pipeline-eta" style="color:var(--color-amber);"></span>
+              <span id="progress-pct" style="color:var(--color-primary);font-weight:700;">0%</span>
+            </div>
           </div>
 
           <div style="margin-bottom:8px;font-family:var(--font-sans);font-size:12px;color:var(--text-secondary);font-weight:600;letter-spacing:0.3px;">SYSTEM EVENT LOG</div>
@@ -2301,9 +2305,11 @@ tr:hover td {
           <!-- Left: Flagged Items list & Editor -->
           <div>
             <div class="card">
-              <div class="card-title" style="margin-bottom:12px;">🔍 Flagged Records for Inspection</div>
-              <div class="card-subtitle" style="margin-bottom:12px;">Inspect records with height/width discrepancies or missing data</div>
-              <div id="review-list" style="max-height:240px;overflow-y:auto;margin-bottom:14px;">
+              <div class="card-title" style="margin-bottom:8px;">🔍 Flagged Records for Inspection</div>
+              <div class="card-subtitle" style="margin-bottom:12px;">
+                Review records flagged for coordinate discrepancies, missing dimensions, unverified CRS, low OCR/VLM confidence, or ambiguous element references. Original extracted values are preserved for auditability.
+              </div>
+              <div id="review-list" style="max-height:380px;overflow-y:auto;margin-bottom:14px;">
                 <div class="empty-state" style="padding:20px 10px;">
                   <p>All records verified. No discrepancies detected.</p>
                 </div>

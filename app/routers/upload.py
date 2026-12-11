@@ -7,7 +7,7 @@ from pathlib import Path
 import sqlite3
 
 from fastapi import APIRouter, UploadFile, File, HTTPException
-from app.config import INPUT_DIR
+from app.config import INPUT_DIR, MAX_UPLOAD_MB, MAX_UPLOAD_BYTES
 from app.database import get_connection, log_event
 from app.pipeline.file_validator import validate_document, log_document_validation, DocumentValidationResult
 from app.pipeline.document_classifier import classify_engineering_document, store_classification_result
@@ -149,12 +149,36 @@ async def upload_files(files: List[UploadFile] = File(...)):
             })
             continue
 
-        dest_path = INPUT_DIR / file.filename
-        with open(dest_path, "wb") as buf:
-            shutil.copyfileobj(file.file, buf)
+        dest_path = INPUT_DIR / Path(file.filename).name
+        chunk_size = 1024 * 1024  # 1 MB streaming chunks
+        total_bytes = 0
+        hasher = hashlib.md5()
+        oversized = False
 
-        file_hash = get_file_hash(str(dest_path))
-        file_size = dest_path.stat().st_size
+        with open(dest_path, "wb") as buf:
+            while True:
+                chunk = await file.read(chunk_size)
+                if not chunk:
+                    break
+                total_bytes += len(chunk)
+                if total_bytes > MAX_UPLOAD_BYTES:
+                    oversized = True
+                    break
+                buf.write(chunk)
+                hasher.update(chunk)
+
+        if oversized:
+            try:
+                dest_path.unlink(missing_ok=True)
+            except Exception:
+                pass
+            err_msg = f"File '{file.filename}' exceeds the maximum allowed upload size of {MAX_UPLOAD_MB} MB."
+            log_event("WARNING", "VALIDATION", f"Validation REJECTED (HTTP 413) for '{file.filename}': {err_msg}", filename=file.filename)
+            conn.close()
+            raise HTTPException(status_code=413, detail=err_msg)
+
+        file_hash = hasher.hexdigest()
+        file_size = total_bytes
 
         # Pre-processing Document Integrity & Format Validation (US-LLM-005..007)
         val_res = validate_document(dest_path, file.filename)

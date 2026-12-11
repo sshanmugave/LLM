@@ -332,6 +332,23 @@ def init_db():
         )
     """)
 
+    # Phase 1C: Flagged Records Review & Audit Trail
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS flag_reviews (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            record_id TEXT NOT NULL,
+            record_type TEXT NOT NULL,
+            flag_reason TEXT NOT NULL,
+            original_value TEXT DEFAULT '',
+            user_description TEXT DEFAULT '',
+            corrected_value TEXT DEFAULT '',
+            status TEXT NOT NULL DEFAULT 'OPEN',
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE(record_type, record_id, flag_reason)
+        )
+    """)
+
     # Migration: add metadata and category columns to documents table if missing
     cursor.execute("PRAGMA table_info(documents)")
     doc_cols = [r[1] for r in cursor.fetchall()]
