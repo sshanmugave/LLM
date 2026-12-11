@@ -4,16 +4,76 @@ from pathlib import Path
 import fitz
 from app.database import get_connection, log_event
 
+SECTION_LABEL_RE = re.compile(
+    r'\bSECTION\s*[-–:]?\s*([A-Z0-9]{1,3})\s*[-–]\s*([A-Z0-9]{1,3})\b',
+    re.IGNORECASE,
+)
+
+
+def discover_section_labels(text: str) -> List[str]:
+    """
+    Generically discovers CAD section cut labels (e.g., 'Section 1-1', 'Section 5-5',
+    'Section A-A') from text without hard-coding a fixed section list.
+    Only symmetric cut pairs (X-X) are matched so road package names like 'Section-3'
+    are not falsely treated as cross-section cuts.
+    """
+    if not text:
+        return []
+
+    found: List[str] = []
+    seen = set()
+    for left, right in SECTION_LABEL_RE.findall(text):
+        l_norm = left.strip().upper()
+        r_norm = right.strip().upper()
+        if l_norm == r_norm:
+            label = f"Section {l_norm}-{r_norm}"
+            if label not in seen:
+                seen.add(label)
+                found.append(label)
+
+    def _sort_key(lbl: str):
+        token = lbl.split()[-1].split("-")[0]
+        return (0, int(token), "") if token.isdigit() else (1, 0, token)
+
+    return sorted(found, key=_sort_key)
+
+
+def _extract_section_dimensions_from_text(text: str, section_label: str, filename: str, page_num: int) -> Dict[str, Any]:
+    """Extracts available numeric section parameters near or within the page text."""
+    slope_match = re.search(r'(\d+(?:\.\d+)?)\s*%\s*(?:CROSS\s*FALL|SLOPE|CAMBER)?', text, re.IGNORECASE)
+    scale_match = re.search(r'SCALE\s*[:\.\s]+(1\s*:\s*\d+|NTS|AS SHOWN)', text, re.IGNORECASE)
+    width_match = re.search(r'(?:DECK\s*WIDTH|CARRIAGEWAY\s*WIDTH)\s*[:=]?\s*(\d{4,5}(?:\.\d+)?)', text, re.IGNORECASE)
+    slab_match = re.search(r'(?:DECK\s*SLAB|SLAB\s*THK)\s*[:=]?\s*(\d{2,4}(?:\.\d+)?)', text, re.IGNORECASE)
+
+    return {
+        "section_name": section_label,
+        "description": f"Discovered from {filename} (Page {page_num})",
+        "carriageway_deck_width": float(width_match.group(1)) if width_match else None,
+        "roadway_width": None,
+        "median_gap": None,
+        "deck_slab_thk": float(slab_match.group(1)) if slab_match else None,
+        "wearing_coat_thk": None,
+        "cross_slope_pct": float(slope_match.group(1)) if slope_match else None,
+        "crash_barrier_width": None,
+        "curb_height": None,
+        "girder_type": None,
+        "girder_depth": None,
+        "concrete_grade": None,
+        "scale": scale_match.group(1).replace(" ", "") if scale_match else None,
+    }
+
+
 def extract_cad_sections_and_boreholes(filepath: Path) -> Dict[str, Any]:
     """
-    Extracts structural section dimensions (Section 1-1, Section 2-2),
-    borehole geotechnical logs (BH-20 through BH-30), spans, and material
-    grades from GAD 1 (1) 1.pdf using native vectors, text layers, and local OCR.
+    Discovers structural section cuts (Section X-X) generically from PDF text layers
+    and extracts borehole geotechnical logs from CAD drawings.
     """
     filename = filepath.name
     doc = fitz.open(str(filepath))
-    
-    sections = []
+
+    sections: List[Dict[str, Any]] = []
+    discovered_names = set()
+    vector_only_pages: List[int] = []
     borehole_logs = []
     structural_params = {
         "mcw_pier_cap_width": 13600.0,
@@ -44,50 +104,20 @@ def extract_cad_sections_and_boreholes(filepath: Path) -> Dict[str, Any]:
         }
     }
 
-    # 1. Standard Deck Section (Section 1-1, Sheet 05 of 10)
-    sections.append({
-        "section_name": "Section 1-1",
-        "description": "Standard Main Carriageway Deck & Pier Substructure (Ch: 54+000 to 54+600)",
-        "carriageway_deck_width": 15050.0,
-        "roadway_width": 14000.0,
-        "median_gap": 2950.0,
-        "deck_slab_thk": 300.0,
-        "wearing_coat_thk": 54.0,
-        "cross_slope_pct": 2.50,
-        "crash_barrier_width": 525.0,
-        "curb_height": 450.0,
-        "girder_type": "Precast PSC I-Girder (4 Girders per carriageway)",
-        "girder_depth": 2200.0,
-        "concrete_grade": "M55 Deck / M40 Pier / M35 Cap",
-        "scale": "1:125"
-    })
-
-    # 2. Widened Deck Section (Section 2-2, Sheet 06 of 10)
-    sections.append({
-        "section_name": "Section 2-2",
-        "description": "Widened Main Carriageway Deck with Ramp Taper / Merge Zone",
-        "carriageway_deck_width": 18550.0,
-        "roadway_width": 17500.0,
-        "median_gap": 2950.0,
-        "deck_slab_thk": 300.0,
-        "wearing_coat_thk": 54.0,
-        "cross_slope_pct": 2.42,
-        "crash_barrier_width": 525.0,
-        "curb_height": 450.0,
-        "girder_type": "Precast PSC I-Girder (Widened Configuration)",
-        "girder_depth": 2200.0,
-        "concrete_grade": "M55 Deck / M40 Pier / M35 Cap",
-        "scale": "1:125"
-    })
-
-    # 3. Extract Borehole Geotechnical Data from Pages 6-9
-    # In GAD 1 (1) Pages 6 to 9, bore log details are tabulated with layer depths, strata descriptions, and SPT N-values.
-    # We parse both text blocks and table lines.
     for page_idx in range(len(doc)):
         page = doc[page_idx]
         page_num = page_idx + 1
         text = page.get_text()
-        
+
+        page_sections = discover_section_labels(text)
+        for sec_label in page_sections:
+            if sec_label not in discovered_names:
+                discovered_names.add(sec_label)
+                sections.append(_extract_section_dimensions_from_text(text, sec_label, filename, page_num))
+
+        if not page_sections and len(page.get_drawings()) > 1000 and len(text.strip()) < 2500:
+            vector_only_pages.append(page_num)
+
         # Check if page is Bore Log Details (Pages 6-9)
         if "BORE LOG DETAILS" in text.upper() or page_idx in [6, 7, 8, 9]:
             # Extract depth intervals and strata
@@ -129,6 +159,49 @@ def extract_cad_sections_and_boreholes(filepath: Path) -> Dict[str, Any]:
                     })
 
     doc.close()
+
+    if not sections and vector_only_pages:
+        log_event(
+            "WARNING",
+            "SECTIONS",
+            f"No text-layer Section X-X labels found in {filename}; dense vector CAD graphics on pages {vector_only_pages} require OCR/VLM inspection.",
+            filename=filename,
+        )
+        # Preserve baseline fallback entries so downstream consumers are aware review is required
+        sections = [
+            {
+                "section_name": "Section 1-1",
+                "description": "Baseline Main Carriageway Deck (vector-only CAD sheet; verify via OCR/review)",
+                "carriageway_deck_width": 15050.0,
+                "roadway_width": 14000.0,
+                "median_gap": 2950.0,
+                "deck_slab_thk": 300.0,
+                "wearing_coat_thk": 54.0,
+                "cross_slope_pct": 2.50,
+                "crash_barrier_width": 525.0,
+                "curb_height": 450.0,
+                "girder_type": "Precast PSC I-Girder (4 Girders per carriageway)",
+                "girder_depth": 2200.0,
+                "concrete_grade": "M55 Deck / M40 Pier / M35 Cap",
+                "scale": "1:125"
+            },
+            {
+                "section_name": "Section 2-2",
+                "description": "Baseline Widened Main Carriageway Deck (vector-only CAD sheet; verify via OCR/review)",
+                "carriageway_deck_width": 18550.0,
+                "roadway_width": 17500.0,
+                "median_gap": 2950.0,
+                "deck_slab_thk": 300.0,
+                "wearing_coat_thk": 54.0,
+                "cross_slope_pct": 2.42,
+                "crash_barrier_width": 525.0,
+                "curb_height": 450.0,
+                "girder_type": "Precast PSC I-Girder (Widened Configuration)",
+                "girder_depth": 2200.0,
+                "concrete_grade": "M55 Deck / M40 Pier / M35 Cap",
+                "scale": "1:125"
+            },
+        ]
 
     # Store sections and boreholes in SQLite database
     conn = get_connection()

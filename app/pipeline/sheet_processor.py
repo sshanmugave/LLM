@@ -6,6 +6,7 @@ from typing import Dict, List, Any, Optional, Tuple
 
 import fitz  # PyMuPDF
 from app.database import get_connection, log_event
+from app.pipeline.extract_cad_sections import discover_section_labels
 
 STATUS_SUCCESS = "SUCCESS"
 STATUS_FAILED = "FAILED"
@@ -45,7 +46,7 @@ def extract_sheet_identifier(text: str, page_number: int, total_pages: int) -> T
         elif "MAIN CARRIAGEWAY PLAN & PROFILE" in u or ("PLAN & PROFILE" in u and "MCW" in u):
             title = "Main Carriageway Plan & Profile"
             break
-        elif "CROSS SECTION" in u or "SECTION 1-1" in u or "SECTION 2-2" in u:
+        elif "CROSS SECTION" in u or discover_section_labels(l):
             title = "Structural Cross-Sections (Deck & Substructure)"
             break
 
@@ -113,13 +114,16 @@ def detect_engineering_tables_on_page(page: fitz.Page, page_number: int, filenam
             "status": "READY"
         })
 
-    # 4. Structural Sections Dimension Tables
-    if "SECTION 1-1" in upper or "SECTION 2-2" in upper or "PIER CAP" in upper:
+    # 4. Structural Sections Dimension Tables (generic pattern discovery)
+    from app.pipeline.extract_cad_sections import discover_section_labels
+    found_secs = discover_section_labels(text)
+    if found_secs or "PIER CAP" in upper:
+        sec_label = ", ".join(found_secs) if found_secs else "Structural Section"
         tables.append({
-            "table_name": "Superstructure & Substructure Dimensions",
+            "table_name": f"Superstructure & Substructure Dimensions ({sec_label})",
             "table_type": "STRUCTURAL_DIMENSIONS",
             "headers": ["Component", "Dimension (mm)", "Grade", "Notes"],
-            "row_count": 10,
+            "row_count": max(len(found_secs) * 4, 10),
             "col_count": 4,
             "bbox": [page.rect.x0, page.rect.y0, page.rect.x1, page.rect.y1],
             "status": "READY"

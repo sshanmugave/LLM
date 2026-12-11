@@ -148,7 +148,7 @@ def merge_and_store_pipeline_data(
                 status = "Review Required"
                 pier_notes.append("One or more corner points flagged for review")
                 
-            pier_notes.append("Dimensions blank: Section 1-1 to 5-5 drawings not found in PDFs")
+            pier_notes.append("Dimensions blank: Section drawings not found in PDF text layer")
             
             seq_order = extract_pier_sequence_order(pid)
             

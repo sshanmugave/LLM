@@ -43,8 +43,9 @@ def classify_page_type(text: str, has_tables: bool = False) -> str:
     if "PROFILE" in upper and ("DATUM" in upper or "EXISTING ROAD LEVEL" in upper or "FINISHED ROAD LEVEL" in upper):
         return "profile"
         
-    # Section drawing
-    if "SECTION 1-1" in upper or "SECTION 2-2" in upper or "PIER DETAIL" in upper:
+    # Section drawing (generic pattern discovery)
+    from app.pipeline.extract_cad_sections import discover_section_labels
+    if discover_section_labels(text) or "PIER DETAIL" in upper:
         return "section_drawing"
         
     # Plan view / General Arrangement
