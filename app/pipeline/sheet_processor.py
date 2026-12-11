@@ -170,11 +170,14 @@ def process_document_sheets(filepath: Path, document_id: Optional[int] = None) -
         return [err_rec]
 
     total_pages = len(doc)
+    from app.pipeline.extractors import PageExtractionRouter
+    router = PageExtractionRouter()
 
     for pno in range(total_pages):
         try:
             page = doc[pno]
-            text = page.get_text()
+            routed_res = router.extract_page(page, filename=filename, page_number=pno + 1)
+            text = routed_res.text
             sheet_no, sheet_title = extract_sheet_identifier(text, pno + 1, total_pages)
             
             # Identify page category
@@ -197,7 +200,7 @@ def process_document_sheets(filepath: Path, document_id: Optional[int] = None) -
                 err_msg = "Visual drawing review recommended."
             else:
                 status = STATUS_SUCCESS
-                notes = f"Processed successfully: {len(detected_tables)} engineering table(s) identified."
+                notes = f"Processed successfully via {routed_res.method} (conf={routed_res.confidence:.2f}): {len(detected_tables)} engineering table(s) identified."
                 err_msg = None
 
             page_rec = {
@@ -208,6 +211,8 @@ def process_document_sheets(filepath: Path, document_id: Optional[int] = None) -
                 "page_category": page_cat,
                 "status": status,
                 "tables_detected": len(detected_tables),
+                "extraction_method": routed_res.method,
+                "extraction_confidence": routed_res.confidence,
                 "error_message": err_msg,
                 "notes": notes
             }
@@ -241,9 +246,10 @@ def _record_page_status(filename: str, rec: Dict[str, Any], document_id: Optiona
         conn.execute("""
             INSERT INTO page_processing_records (
                 document_id, filename, page_index, page_number, sheet_number, sheet_title,
-                page_category, status, tables_detected, error_message, notes
+                page_category, status, tables_detected, extraction_method, extraction_confidence,
+                error_message, notes
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(filename, page_number) DO UPDATE SET
                 document_id = excluded.document_id,
                 sheet_number = excluded.sheet_number,
@@ -251,6 +257,8 @@ def _record_page_status(filename: str, rec: Dict[str, Any], document_id: Optiona
                 page_category = excluded.page_category,
                 status = excluded.status,
                 tables_detected = excluded.tables_detected,
+                extraction_method = excluded.extraction_method,
+                extraction_confidence = excluded.extraction_confidence,
                 error_message = excluded.error_message,
                 notes = excluded.notes,
                 processed_at = CURRENT_TIMESTAMP
@@ -264,6 +272,8 @@ def _record_page_status(filename: str, rec: Dict[str, Any], document_id: Optiona
             rec.get("page_category", "UNKNOWN"),
             rec.get("status", STATUS_SUCCESS),
             rec.get("tables_detected", 0),
+            rec.get("extraction_method"),
+            rec.get("extraction_confidence"),
             rec.get("error_message"),
             rec.get("notes")
         ))

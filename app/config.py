@@ -16,6 +16,13 @@ PAGE_IMAGES_DIR.mkdir(parents=True, exist_ok=True)
 # Pipeline version (used for hash-based extraction caching)
 PIPELINE_VERSION = "2.0.0"
 
+# Phase 3: Local OCR & VLM Configuration (localhost-only, 100% offline)
+VLM_PROVIDER = os.getenv("VLM_PROVIDER", "ollama")  # "ollama" or "llama_cpp"
+VLM_BASE_URL = os.getenv("VLM_BASE_URL", "http://127.0.0.1:11434")
+VLM_MODEL = os.getenv("VLM_MODEL", "qwen2.5vl")
+OCR_CONFIDENCE_THRESHOLD = 0.65
+TEXT_YIELD_MIN_CHARS = 80
+
 # Upload limits
 MAX_UPLOAD_MB = 200
 MAX_UPLOAD_BYTES = MAX_UPLOAD_MB * 1024 * 1024

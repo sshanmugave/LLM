@@ -362,6 +362,16 @@ def init_db():
         )
     """)
 
+    # Migration: add extraction_method and extraction_confidence to page_processing_records if missing
+    cursor.execute("PRAGMA table_info(page_processing_records)")
+    ppr_cols = [r[1] for r in cursor.fetchall()]
+    for c_name, c_type in [("extraction_method", "TEXT"), ("extraction_confidence", "REAL")]:
+        if c_name not in ppr_cols:
+            try:
+                cursor.execute(f"ALTER TABLE page_processing_records ADD COLUMN {c_name} {c_type}")
+            except Exception:
+                pass
+
     # Migration: add metadata and category columns to documents table if missing
     cursor.execute("PRAGMA table_info(documents)")
     doc_cols = [r[1] for r in cursor.fetchall()]
