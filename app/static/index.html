@@ -2134,6 +2134,28 @@ tr:hover td {
             <div class="stat-sub">Active Source Files</div>
           </div>
         </div>
+
+        <!-- Per-Stage Timing Breakdown Table -->
+        <div class="card" id="pipeline-timing-card" style="display:none;margin-top:14px;">
+          <div class="card-header">
+            <div>
+              <div class="card-title">⏱️ Per-Stage Timing Breakdown</div>
+              <div class="card-subtitle">Execution profile for the latest pipeline run</div>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Pipeline Stage</th>
+                  <th style="text-align:right;">Duration (s)</th>
+                  <th style="text-align:right;">Share (%)</th>
+                </tr>
+              </thead>
+              <tbody id="pipeline-timing-tbody"></tbody>
+            </table>
+          </div>
+        </div>
       </div><!-- /page-pipeline -->
 
 

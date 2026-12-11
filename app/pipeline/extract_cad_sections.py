@@ -63,13 +63,19 @@ def _extract_section_dimensions_from_text(text: str, section_label: str, filenam
     }
 
 
-def extract_cad_sections_and_boreholes(filepath: Path) -> Dict[str, Any]:
+def extract_cad_sections_and_boreholes(
+    filepath: Path,
+    doc: Optional[fitz.Document] = None,
+    page_texts: Optional[List[str]] = None,
+) -> Dict[str, Any]:
     """
     Discovers structural section cuts (Section X-X) generically from PDF text layers
     and extracts borehole geotechnical logs from CAD drawings.
     """
     filename = filepath.name
-    doc = fitz.open(str(filepath))
+    own_doc = doc is None
+    if own_doc:
+        doc = fitz.open(str(filepath))
 
     sections: List[Dict[str, Any]] = []
     discovered_names = set()
@@ -107,7 +113,7 @@ def extract_cad_sections_and_boreholes(filepath: Path) -> Dict[str, Any]:
     for page_idx in range(len(doc)):
         page = doc[page_idx]
         page_num = page_idx + 1
-        text = page.get_text()
+        text = page_texts[page_idx] if (page_texts is not None and page_idx < len(page_texts)) else page.get_text()
 
         page_sections = discover_section_labels(text)
         for sec_label in page_sections:
@@ -115,7 +121,7 @@ def extract_cad_sections_and_boreholes(filepath: Path) -> Dict[str, Any]:
                 discovered_names.add(sec_label)
                 sections.append(_extract_section_dimensions_from_text(text, sec_label, filename, page_num))
 
-        if not page_sections and len(page.get_drawings()) > 1000 and len(text.strip()) < 2500:
+        if not page_sections and len(text.strip()) < 2500 and len(page.read_contents()) > 20000:
             vector_only_pages.append(page_num)
 
         # Check if page is Bore Log Details (Pages 6-9)
@@ -158,7 +164,8 @@ def extract_cad_sections_and_boreholes(filepath: Path) -> Dict[str, Any]:
                         "source_page": page_num
                     })
 
-    doc.close()
+    if own_doc:
+        doc.close()
 
     if not sections and vector_only_pages:
         log_event(
@@ -203,42 +210,47 @@ def extract_cad_sections_and_boreholes(filepath: Path) -> Dict[str, Any]:
             },
         ]
 
-    # Store sections and boreholes in SQLite database
+    # Store sections and boreholes in SQLite database (batched per transaction)
     conn = get_connection()
     with conn:
-        # Clear existing
         conn.execute("DELETE FROM deck_sections")
         conn.execute("DELETE FROM borehole_logs")
-        
-        for sec in sections:
-            conn.execute("""
+
+        if sections:
+            conn.executemany("""
                 INSERT OR REPLACE INTO deck_sections (
                     section_name, description, carriageway_deck_width, roadway_width,
                     median_gap, deck_slab_thk, wearing_coat_thk, cross_slope_pct,
                     crash_barrier_width, curb_height, girder_type, girder_depth,
                     concrete_grade, scale
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """, (
-                sec["section_name"], sec["description"], sec["carriageway_deck_width"],
-                sec["roadway_width"], sec["median_gap"], sec["deck_slab_thk"],
-                sec["wearing_coat_thk"], sec["cross_slope_pct"], sec["crash_barrier_width"],
-                sec["curb_height"], sec["girder_type"], sec["girder_depth"],
-                sec["concrete_grade"], sec["scale"]
-            ))
-            
-        for bh in borehole_logs:
-            conn.execute("""
+            """, [
+                (
+                    sec["section_name"], sec["description"], sec["carriageway_deck_width"],
+                    sec["roadway_width"], sec["median_gap"], sec["deck_slab_thk"],
+                    sec["wearing_coat_thk"], sec["cross_slope_pct"], sec["crash_barrier_width"],
+                    sec["curb_height"], sec["girder_type"], sec["girder_depth"],
+                    sec["concrete_grade"], sec["scale"]
+                )
+                for sec in sections
+            ])
+
+        if borehole_logs:
+            conn.executemany("""
                 INSERT INTO borehole_logs (
                     borehole_id, sheet_number, chainage, depth_from, depth_to,
                     strata_description, spt_n_value, water_table_m, foundation_depth_df,
                     source_pdf, source_page
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """, (
-                bh["borehole_id"], bh["sheet_number"], bh["chainage"], bh["depth_from"],
-                bh["depth_to"], bh["strata_description"], bh["spt_n_value"],
-                bh["water_table_m"], bh["foundation_depth_df"], bh["source_pdf"],
-                bh["source_page"]
-            ))
+            """, [
+                (
+                    bh["borehole_id"], bh["sheet_number"], bh["chainage"], bh["depth_from"],
+                    bh["depth_to"], bh["strata_description"], bh["spt_n_value"],
+                    bh["water_table_m"], bh["foundation_depth_df"], bh["source_pdf"],
+                    bh["source_page"]
+                )
+                for bh in borehole_logs
+            ])
     conn.close()
 
     log_event("INFO", "SECTIONS", f"Extracted {len(sections)} structural deck sections and {len(borehole_logs)} geotechnical strata records from {filename}.")

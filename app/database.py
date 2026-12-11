@@ -332,6 +332,19 @@ def init_db():
         )
     """)
 
+    # Phase 2: Extraction cache keyed by (file_hash + pipeline_version)
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS pipeline_cache (
+            cache_key TEXT PRIMARY KEY,
+            file_hash TEXT NOT NULL,
+            pipeline_version TEXT NOT NULL,
+            filename TEXT NOT NULL,
+            raw_points_json TEXT,
+            notes_json TEXT,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
+
     # Phase 1C: Flagged Records Review & Audit Trail
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS flag_reviews (

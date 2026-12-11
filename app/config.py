@@ -13,6 +13,9 @@ INPUT_DIR.mkdir(parents=True, exist_ok=True)
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 PAGE_IMAGES_DIR.mkdir(parents=True, exist_ok=True)
 
+# Pipeline version (used for hash-based extraction caching)
+PIPELINE_VERSION = "2.0.0"
+
 # Upload limits
 MAX_UPLOAD_MB = 200
 MAX_UPLOAD_BYTES = MAX_UPLOAD_MB * 1024 * 1024

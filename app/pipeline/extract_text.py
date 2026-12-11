@@ -1,24 +1,32 @@
 import re
-from typing import Dict, List, Any
+from typing import Dict, List, Any, Optional
 from pathlib import Path
 import fitz
 from app.database import log_event
 
-def extract_project_notes_and_scps(filepath: Path) -> Dict[str, Any]:
+def extract_project_notes_and_scps(
+    filepath: Path,
+    doc: Optional[fitz.Document] = None,
+    page_texts: Optional[List[str]] = None,
+) -> Dict[str, Any]:
     """
     Extracts high-level notes, excluded piers, chainage information,
     and Survey Control Points from CAD drawing text.
     """
     filename = filepath.name
-    doc = fitz.open(str(filepath))
-    
+    own_doc = False
+    if page_texts is None:
+        own_doc = doc is None
+        if own_doc:
+            doc = fitz.open(str(filepath))
+        page_texts = [doc[i].get_text() for i in range(len(doc))]
+
     excluded_piers = []
     survey_control_points = []
     span_lengths = []
     notes = []
-    
-    for page_idx in range(len(doc)):
-        text = doc[page_idx].get_text()
+
+    for page_idx, text in enumerate(page_texts):
         page_num = page_idx + 1
         
         # Look for excluded piers e.g. "PIER NUMBER P3 & P11 NOT USED"
@@ -52,7 +60,8 @@ def extract_project_notes_and_scps(filepath: Path) -> Dict[str, Any]:
                 if s in ["30000", "25000", "35000", "40000"]:
                     span_lengths.append(int(s))
                     
-    doc.close()
+    if own_doc and doc is not None:
+        doc.close()
     
     log_event("INFO", "TEXT", f"Extracted notes from {filename}: Excluded piers: {excluded_piers}, SCPs: {len(survey_control_points)}", filename=filename)
     return {

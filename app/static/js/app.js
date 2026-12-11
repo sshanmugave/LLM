@@ -579,6 +579,20 @@ async function checkPipelineStatus() {
       // Show stats row on pipeline page
       const psRow = document.getElementById('pipeline-stats-row');
       if (psRow) psRow.style.display = 'grid';
+
+      // Render per-stage timing breakdown
+      const timingCard = document.getElementById('pipeline-timing-card');
+      const timingBody = document.getElementById('pipeline-timing-tbody');
+      if (timingCard && timingBody && Array.isArray(d.stage_timings) && d.stage_timings.length) {
+        timingCard.style.display = 'block';
+        timingBody.innerHTML = d.stage_timings.map(s => `
+          <tr>
+            <td>${escapeHtml(s.stage)}</td>
+            <td style="text-align:right;font-family:var(--font-mono);">${Number(s.duration_s).toFixed(3)}s</td>
+            <td style="text-align:right;font-family:var(--font-mono);color:var(--color-cyan);">${Number(s.pct || 0).toFixed(1)}%</td>
+          </tr>
+        `).join('');
+      }
     } else if (d.status === 'error') {
       clearInterval(appState.statusPollInterval);
       if (btn) { btn.disabled = false; btn.innerText = '⚡ Run Pipeline'; }
