@@ -1,26 +1,85 @@
 from pathlib import Path
-from typing import Optional
+from typing import Any, Dict, Optional
 import openpyxl
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 from openpyxl.utils import get_column_letter
 
 from app.config import OUTPUT_DIR
 from app.database import get_connection, get_crs
+from app.profiles.loader import get_active_profile
 
-def create_excel_export(output_filename: str = "Flyover_3D_Master_Model.xlsx") -> Path:
+ALLOWED_SOURCE_TABLES = {
+    "piers",
+    "corner_points",
+    "deck_sections",
+    "borehole_logs",
+    "uncertain_records",
+    "executive_insights",
+    "flag_reviews",
+}
+
+
+def _build_schema_driven_workbook(wb, cursor, export_schema: Dict[str, Any], header_font, thin_border, autofit_columns) -> None:
+    """Dynamically builds Excel sheets and columns from a profile's export_schema."""
+    for sheet_cfg in export_schema.get("sheets", []):
+        title = str(sheet_cfg.get("title", "Sheet"))[:31]
+        source_table = sheet_cfg.get("source_table", "")
+        if source_table not in ALLOWED_SOURCE_TABLES:
+            continue
+        columns = sheet_cfg.get("columns", [])
+        if not columns:
+            continue
+
+        ws = wb.create_sheet(title=title)
+        color = str(sheet_cfg.get("header_color", "1F4E78")).lstrip("#")
+        fill = PatternFill(start_color=color, end_color=color, fill_type="solid")
+        headers = [col["header"] for col in columns]
+        ws.append(headers)
+        for col_idx in range(1, len(headers) + 1):
+            c = ws.cell(row=1, column=col_idx)
+            c.font = header_font
+            c.fill = fill
+            c.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+            c.border = thin_border
+        ws.auto_filter.ref = ws.dimensions
+
+        # Validate column field names against actual SQLite table schema
+        pragma_rows = cursor.execute(f"PRAGMA table_info({source_table})").fetchall()
+        valid_fields = {r[1] for r in pragma_rows}
+        fields = [col["field"] for col in columns if col["field"] in valid_fields]
+        if not fields:
+            autofit_columns(ws)
+            continue
+
+        select_sql = f"SELECT {', '.join(fields)} FROM {source_table} ORDER BY id"
+        for r_idx, row in enumerate(cursor.execute(select_sql).fetchall(), start=2):
+            row_vals = list(row)
+            ws.append(row_vals)
+            for c_idx, col_cfg in enumerate(columns, start=1):
+                cell = ws.cell(row=r_idx, column=c_idx)
+                cell.border = thin_border
+                fmt = col_cfg.get("format")
+                if fmt and cell.value is not None:
+                    cell.number_format = fmt
+                    cell.alignment = Alignment(horizontal="right")
+        autofit_columns(ws)
+
+
+def create_excel_export(
+    output_filename: str = "Flyover_3D_Master_Model.xlsx",
+    profile: Optional[Dict[str, Any]] = None,
+) -> Path:
     """
-    Generates a master-grade 7-sheet Excel workbook tailored for 2D to 3D BIM/CAD modeling:
-    1. 3D_Pier_Master_Catalog (Spatial coordinates, skew angles, pier cap & shaft dimensions)
-    2. 3D_Footing_Polygons (All 483 footing corner coordinates ordered for 3D extrusion)
-    3. Superstructure_3D_Deck (Section 1-1 & Section 2-2 widths, slopes, barrier, slab)
-    4. Span_&_Longitudinal_Profile (Span sequence, bearing offsets, expansion joints)
-    5. Geotechnical_Subsurface_3D (BH-20 to BH-30 soil layers, SPT N, embedment depth Df)
-    6. Materials_&_Engineering_Specs (Concrete grades M15-M55, design codes, drawing register)
-    7. Executive_Summary_&_Insights (AI/Civil expert generated 3D modeling guidelines)
+    Generates an Excel workbook driven by the active domain profile's export_schema.
+    For 'flyover', builds the 7-sheet Flyover Master Model; for 'generic' or custom
+    profiles, builds sheets and columns dynamically from the YAML schema.
     """
     conn = get_connection()
     cursor = conn.cursor()
     crs_info = get_crs()
+    if profile is None:
+        profile = get_active_profile()
+    export_schema = profile.get("export_schema", {})
     
     wb = openpyxl.Workbook()
     wb.remove(wb.active)  # Remove blank default sheet
@@ -71,6 +130,13 @@ def create_excel_export(output_filename: str = "Flyover_3D_Master_Model.xlsx") -
                 else:
                     max_len = max(max_len, min(len(val_str), 45))
             ws.column_dimensions[col_letter].width = max(max_len + 3, 12)
+
+    if export_schema.get("mode") == "schema_driven":
+        _build_schema_driven_workbook(wb, cursor, export_schema, header_font, thin_border, autofit_columns)
+        conn.close()
+        output_path = OUTPUT_DIR / output_filename
+        wb.save(output_path)
+        return output_path
 
     # Fetch review notes & overrides keyed by (record_type, record_id) for audit trail
     cursor.execute("""

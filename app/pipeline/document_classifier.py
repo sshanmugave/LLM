@@ -217,6 +217,12 @@ def _classify_pdf_document(filepath: Path) -> DocumentClassificationResult:
                 if kw in upper_text:
                     category_scores[cat] += 1.0
 
+    # Auto-select domain profile from sampled text when active setting is 'auto'
+    from app.profiles.loader import get_active_profile
+    sample_text = "\n".join(doc[p].get_text() for p in list(pages_to_check)[:2])
+    selected_profile = get_active_profile(sample_text, filename)
+    evidence_found.append(f"Profile selected: {selected_profile.get('name', 'generic')}")
+
     # Determine highest scoring category
     sorted_scores = sorted(category_scores.items(), key=lambda x: x[1], reverse=True)
     best_cat, best_score = sorted_scores[0]

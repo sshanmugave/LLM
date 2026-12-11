@@ -119,3 +119,28 @@ def run_governance_all():
         "results": results
     })
 
+
+@router.get("/profiles")
+def get_profiles():
+    """Lists available YAML domain profiles and the active selection ('auto' or profile name)."""
+    from app.profiles.loader import list_profiles, get_active_profile_setting
+    return JSONResponse(content={
+        "active": get_active_profile_setting(),
+        "profiles": list_profiles(),
+    })
+
+
+@router.post("/profile")
+def set_profile(payload: dict):
+    """Overrides the active domain profile ('auto', 'flyover', 'generic', or custom profile)."""
+    from fastapi import HTTPException
+    from app.profiles.loader import set_active_profile_setting
+    name = str(payload.get("profile", "")).strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="Missing 'profile' field")
+    try:
+        active = set_active_profile_setting(name)
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    return JSONResponse(content={"status": "success", "active": active})
+

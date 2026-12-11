@@ -36,6 +36,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // Load initial data
   loadCRS();
+  loadDomainProfiles();
   loadUploadedDocs();
   loadStats();
   checkPipelineStatus();
@@ -1661,4 +1662,37 @@ window.quickPrompt = quickPrompt;
 window.savePierReview = savePierReview;
 window.saveFlagReview = saveFlagReview;
 window.selectReviewItem = selectReviewItem;
+window.onProfileChange = onProfileChange;
+
+async function loadDomainProfiles() {
+  const sel = document.getElementById('profile-selector');
+  if (!sel) return;
+  try {
+    const res = await fetch('/api/governance/profiles');
+    const data = await res.json();
+    const opts = ['<option value="auto">Profile: Auto</option>'];
+    for (const p of (data.profiles || [])) {
+      opts.push(`<option value="${escapeHtml(p.name)}">Profile: ${escapeHtml(p.name)}</option>`);
+    }
+    sel.innerHTML = opts.join('');
+    sel.value = data.active || 'auto';
+  } catch (err) {
+    console.warn('Could not load domain profiles:', err);
+  }
+}
+
+async function onProfileChange(profileName) {
+  try {
+    const res = await fetch('/api/governance/profile', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ profile: profileName }),
+    });
+    if (res.ok) {
+      showToast('success', `Active domain profile set to '${profileName}'.`);
+    }
+  } catch (err) {
+    showToast('error', `Failed to set profile: ${err.message}`);
+  }
+}
 

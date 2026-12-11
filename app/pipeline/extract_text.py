@@ -8,11 +8,13 @@ def extract_project_notes_and_scps(
     filepath: Path,
     doc: Optional[fitz.Document] = None,
     page_texts: Optional[List[str]] = None,
+    profile: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """
-    Extracts high-level notes, excluded piers, chainage information,
-    and Survey Control Points from CAD drawing text.
+    Extracts high-level notes, excluded elements, chainage information,
+    and Survey Control Points from CAD drawing text using profile-driven patterns.
     """
+    from app.profiles.loader import get_active_profile
     filename = filepath.name
     own_doc = False
     if page_texts is None:
@@ -21,6 +23,14 @@ def extract_project_notes_and_scps(
             doc = fitz.open(str(filepath))
         page_texts = [doc[i].get_text() for i in range(len(doc))]
 
+    if profile is None:
+        profile = get_active_profile("\n".join(page_texts[:2]), filename)
+    patterns = profile.get("patterns", {})
+    excl_note_pat = patterns.get("excluded_element_note", r'PIER\s+NUMBER\s+([^\n\r]+?)\s+NOT\s+USED')
+    elem_token_pat = patterns.get("element_id", r'\b([A-Z]{1,3}\d+)\b')
+    # Ensure token pattern works with findall even if anchored with ^/$
+    elem_token_pat_unanchored = elem_token_pat.lstrip("^").rstrip("$")
+
     excluded_piers = []
     survey_control_points = []
     span_lengths = []
@@ -28,13 +38,12 @@ def extract_project_notes_and_scps(
 
     for page_idx, text in enumerate(page_texts):
         page_num = page_idx + 1
-        
-        # Look for excluded piers e.g. "PIER NUMBER P3 & P11 NOT USED"
-        not_used_match = re.search(r'PIER\s+NUMBER\s+([^\n\r]+?)\s+NOT\s+USED', text, re.I)
+
+        # Look for excluded elements using profile pattern
+        not_used_match = re.search(excl_note_pat, text, re.I)
         if not_used_match:
             desc = not_used_match.group(0).strip()
-            # Extract pier tokens: P3, P11
-            piers = re.findall(r'\b(P\d+)\b', not_used_match.group(1), re.I)
+            piers = re.findall(elem_token_pat_unanchored, not_used_match.group(1), re.I)
             excluded_piers.extend(piers)
             notes.append(f"Page {page_num}: {desc}")
             

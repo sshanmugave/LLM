@@ -1,3 +1,4 @@
+import json
 import os
 import re
 from concurrent.futures import ProcessPoolExecutor
@@ -7,7 +8,7 @@ import pdfplumber
 
 from app.pipeline.normalise import normalise_pier_id, normalise_point_id, normalise_carriageway
 from app.pipeline.validate import validate_coordinates
-from app.database import log_event
+from app.database import get_connection, log_event
 
 TRIAGE_KEYWORDS = ("COORDINATES", "LOOP", "CARRIAGE", "EASTING", "NORTHING", "POINT")
 
@@ -117,24 +118,25 @@ def parse_table_column_words(page, bbox: Tuple[float, float, float, float], carr
             
     return rows
 
-def _extract_tables_single_page(args: Tuple[str, int, Optional[str]]) -> List[Dict[str, Any]]:
+def _extract_tables_single_page(args: Tuple[str, int, Optional[str]]) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
     """
-    Worker-safe per-page table extractor (no SQLite writes; returns pure dicts).
+    Worker-safe per-page table extractor (no SQLite writes; returns (points, uncertain_rows)).
     """
     filepath_str, page_idx, pre_text = args
     filename = Path(filepath_str).name
     page_num = page_idx + 1
     points: List[Dict[str, Any]] = []
+    uncertain_rows: List[Dict[str, Any]] = []
 
     with pdfplumber.open(filepath_str) as pdf:
         if page_idx >= len(pdf.pages):
-            return []
+            return [], []
         page = pdf.pages[page_idx]
         text = pre_text if pre_text is not None else (page.extract_text() or "")
         upper = text.upper()
 
-        if not any(k in upper for k in ["COORDINATES", "LOOP", "CARRIAGE", "EASTING"]):
-            return []
+        if not any(k in upper for k in ["COORDINATES", "LOOP", "CARRIAGE", "EASTING", "NORTHING", "ELEMENT", "POINT"]):
+            return [], []
 
         # GAD 1 (2) layout (or any 4-page foundation layout drawing)
         if "FOUNDATION LAYOUT" in upper or "GAD 1 (2)" in filename:
@@ -202,15 +204,54 @@ def _extract_tables_single_page(args: Tuple[str, int, Optional[str]]) -> List[Di
                                         "status": "Verified" if valid else "Review Required",
                                         "notes": msg
                                     })
-                                except ValueError:
                                     continue
-    return points
+                                except ValueError:
+                                    pass
+                        if any(clean_row):
+                            uncertain_rows.append({
+                                "source_pdf": filename,
+                                "source_page": page_num,
+                                "record_type": "TABLE_ROW",
+                                "raw_data_json": json.dumps(clean_row),
+                                "reason": "Unrecognized coordinate row schema; preserved as UNCERTAIN",
+                                "status": "UNCERTAIN",
+                            })
+                else:
+                    # Unknown table schema: keep rows raw with status UNCERTAIN rather than dropping
+                    for row in table[1:]:
+                        clean_row = [str(c).strip() if c else "" for c in row]
+                        if any(clean_row):
+                            uncertain_rows.append({
+                                "source_pdf": filename,
+                                "source_page": page_num,
+                                "record_type": "UNKNOWN_TABLE_ROW",
+                                "raw_data_json": json.dumps({"header": header, "row": clean_row}),
+                                "reason": f"Unrecognized table header ({header_str[:60]})",
+                                "status": "UNCERTAIN",
+                            })
+    return points, uncertain_rows
+
+
+def _store_uncertain_rows(uncertain_rows: List[Dict[str, Any]]) -> None:
+    if not uncertain_rows:
+        return
+    conn = get_connection()
+    with conn:
+        conn.executemany("""
+            INSERT INTO uncertain_records (source_pdf, source_page, record_type, raw_data_json, reason, status)
+            VALUES (?, ?, ?, ?, ?, ?)
+        """, [
+            (r["source_pdf"], r["source_page"], r["record_type"], r["raw_data_json"], r["reason"], r["status"])
+            for r in uncertain_rows
+        ])
+    conn.close()
 
 
 def extract_tables_from_pdf(filepath: Path, page_texts: Optional[List[str]] = None) -> List[Dict[str, Any]]:
     """
     Extracts all coordinate tables from a PDF file using cheap page triage
     and per-page ProcessPoolExecutor parallelism (single-threaded SQLite writes).
+    Any unrecognized table rows are retained in uncertain_records with status UNCERTAIN.
     """
     filename = filepath.name
     if "gad 1 (1)" in filename.lower() or "gad_1_1" in filename.lower():
@@ -223,7 +264,7 @@ def extract_tables_from_pdf(filepath: Path, page_texts: Optional[List[str]] = No
     if page_texts is not None:
         for idx, txt in enumerate(page_texts):
             upper = (txt or "").upper()
-            if any(k in upper for k in ("COORDINATES", "LOOP", "CARRIAGE", "EASTING")):
+            if any(k in upper for k in ("COORDINATES", "LOOP", "CARRIAGE", "EASTING", "NORTHING", "ELEMENT", "POINT")):
                 candidate_args.append((filepath_str, idx, txt))
         if not candidate_args:
             log_event("INFO", "EXTRACT", f"Extracted 0 raw corner points from {filename} (triage skipped non-table pages).", filename=filename)
@@ -234,19 +275,26 @@ def extract_tables_from_pdf(filepath: Path, page_texts: Optional[List[str]] = No
                 candidate_args.append((filepath_str, idx, None))
 
     all_points: List[Dict[str, Any]] = []
+    all_uncertain: List[Dict[str, Any]] = []
     if len(candidate_args) > 1:
         max_workers = min(4, len(candidate_args), os.cpu_count() or 2)
         try:
             with ProcessPoolExecutor(max_workers=max_workers) as pool:
-                for page_pts in pool.map(_extract_tables_single_page, candidate_args):
+                for page_pts, page_unc in pool.map(_extract_tables_single_page, candidate_args):
                     all_points.extend(page_pts)
+                    all_uncertain.extend(page_unc)
         except Exception as e:
             log_event("WARNING", "EXTRACT", f"ProcessPool fallback to sequential for {filename}: {e}", filename=filename)
             for args in candidate_args:
-                all_points.extend(_extract_tables_single_page(args))
+                page_pts, page_unc = _extract_tables_single_page(args)
+                all_points.extend(page_pts)
+                all_uncertain.extend(page_unc)
     else:
         for args in candidate_args:
-            all_points.extend(_extract_tables_single_page(args))
+            page_pts, page_unc = _extract_tables_single_page(args)
+            all_points.extend(page_pts)
+            all_uncertain.extend(page_unc)
 
-    log_event("INFO", "EXTRACT", f"Extracted {len(all_points)} raw corner points from {filename}.", filename=filename)
+    _store_uncertain_rows(all_uncertain)
+    log_event("INFO", "EXTRACT", f"Extracted {len(all_points)} raw corner points ({len(all_uncertain)} uncertain rows) from {filename}.", filename=filename)
     return all_points

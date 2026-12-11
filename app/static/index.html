@@ -1886,6 +1886,11 @@ tr:hover td {
         <span class="page-subtitle" id="topbar-sub">Upload drawings, Excel workbooks &amp; JSON datasets</span>
       </div>
       <div class="topbar-right">
+        <select id="profile-selector" onchange="onProfileChange(this.value)" title="Domain Profile Override" style="background:var(--bg-input);color:var(--text);border:1px solid var(--border-soft);border-radius:6px;padding:4px 8px;font-size:11.5px;font-family:var(--font-mono);">
+          <option value="auto">Profile: Auto</option>
+          <option value="flyover">Profile: flyover</option>
+          <option value="generic">Profile: generic</option>
+        </select>
         <span class="stat-chip">PIERS: <strong id="tc-piers">0</strong></span>
         <span class="stat-chip">VERTICES: <strong id="tc-points">0</strong></span>
         <span class="stat-chip red" id="tc-flags-chip" style="display:none;">

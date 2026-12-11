@@ -1,0 +1,63 @@
+name: flyover
+display_name: "Highway Flyover / Viaduct (GAD & P&P)"
+match_keywords:
+  - "FLYOVER"
+  - "VIADUCT"
+  - "CARRIAGEWAY"
+  - "PIER"
+  - "INTERCHANGE"
+  - "MCW"
+  - "GAD"
+
+crs:
+  default_epsg: 32644
+  easting_min: 300000.0
+  easting_max: 500000.0
+  northing_min: 1300000.0
+  northing_max: 1600000.0
+
+carriageways:
+  - "RHS Carriageway"
+  - "LHS Carriageway"
+  - "Loop-1"
+  - "Loop-2"
+  - "Loop-3"
+  - "Loop-4"
+
+excluded_elements:
+  - "P3"
+  - "P11"
+
+patterns:
+  element_id: '^(?:A\d+|P\d+|[1-4][AP]\d+|[1-4]P\d+)$'
+  point_id: '\b([PL]\d+)\b'
+  borehole_id: '\bBH\s*[-–]?\s*(\d+)\b'
+  section_label: '\bSECTION\s*[-–:]?\s*([A-Z0-9]{1,3})\s*[-–]\s*([A-Z0-9]{1,3})\b'
+  structure_id: '(?:INTERCHANGE\s+AT\s+CH[:\s]*[0-9+]+|STRUCTURE\s*ID[:\s]*[A-Z0-9_\-]+)'
+  excluded_element_note: 'PIER\s+NUMBER\s+([^\n\r]+?)\s+NOT\s+USED'
+  coordinate_number: '\b(38\d{4}(?:\.\d+)?|145\d{4}(?:\.\d+)?)\b'
+
+export_schema:
+  mode: "flyover_7sheet"
+  sheets:
+    - title: "3D_Pier_Master_Catalog"
+      source_table: "piers"
+      header_color: "1E3A8A"
+    - title: "3D_Footing_Polygons"
+      source_table: "corner_points"
+      header_color: "334155"
+    - title: "Superstructure_3D_Deck"
+      source_table: "deck_sections"
+      header_color: "0F766E"
+    - title: "Span_&_Longitudinal_Profile"
+      source_table: "spans"
+      header_color: "1E3A8A"
+    - title: "Geotechnical_Subsurface_3D"
+      source_table: "borehole_logs"
+      header_color: "0F766E"
+    - title: "Materials_&_Engineering_Specs"
+      source_table: "materials"
+      header_color: "334155"
+    - title: "Executive_Summary_&_Insights"
+      source_table: "executive_insights"
+      header_color: "1E3A8A"

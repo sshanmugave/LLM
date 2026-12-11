@@ -1,0 +1,73 @@
+name: generic
+display_name: "Generic Engineering Drawing"
+match_keywords: []
+
+crs:
+  default_epsg: 32644
+  easting_min: 100000.0
+  easting_max: 900000.0
+  northing_min: 0.0
+  northing_max: 10000000.0
+
+carriageways:
+  - "Main Zone"
+
+excluded_elements: []
+
+patterns:
+  element_id: '^[A-Z]{1,4}[-_]?\d{1,4}$'
+  point_id: '\b([A-Z]{1,3}\d+)\b'
+  borehole_id: '\bBH\s*[-–]?\s*(\d+)\b'
+  section_label: '\bSECTION\s*[-–:]?\s*([A-Z0-9]{1,3})\s*[-–]\s*([A-Z0-9]{1,3})\b'
+  structure_id: '(?:STRUCTURE\s*ID[:\s]*[A-Z0-9_\-]+|PROJECT\s*ID[:\s]*[A-Z0-9_\-]+)'
+  excluded_element_note: '(?:ELEMENT|PIER|CULVERT|WALL|ABUTMENT)\s+(?:NO\.?|NUMBER)?\s*([^\n\r]+?)\s+(?:NOT\s+USED|EXCLUDED|OMITTED)'
+  coordinate_number: '\b(\d{5,7}(?:\.\d+)?)\b'
+
+export_schema:
+  mode: "schema_driven"
+  sheets:
+    - title: "Extracted_Elements"
+      source_table: "piers"
+      header_color: "1E3A8A"
+      columns:
+        - { header: "Zone / Alignment", field: "carriageway" }
+        - { header: "Element ID", field: "pier_id" }
+        - { header: "Point Range", field: "point_range" }
+        - { header: "Centre Easting (X)", field: "centre_easting", format: "#,##0.000" }
+        - { header: "Centre Northing (Y)", field: "centre_northing", format: "#,##0.000" }
+        - { header: "Latitude", field: "latitude", format: "0.00000000" }
+        - { header: "Longitude", field: "longitude", format: "0.00000000" }
+        - { header: "Source Drawing", field: "source_pdfs" }
+        - { header: "Status", field: "status" }
+        - { header: "Notes", field: "notes" }
+    - title: "Coordinate_Vertices"
+      source_table: "corner_points"
+      header_color: "334155"
+      columns:
+        - { header: "Zone / Alignment", field: "carriageway" }
+        - { header: "Element ID", field: "pier_id" }
+        - { header: "Point ID", field: "point_id" }
+        - { header: "Easting (X)", field: "easting", format: "#,##0.000" }
+        - { header: "Northing (Y)", field: "northing", format: "#,##0.000" }
+        - { header: "Source Drawing", field: "source_pdf" }
+        - { header: "Page", field: "source_page" }
+        - { header: "Status", field: "status" }
+    - title: "Discovered_Sections"
+      source_table: "deck_sections"
+      header_color: "0F766E"
+      columns:
+        - { header: "Section Name", field: "section_name" }
+        - { header: "Description", field: "description" }
+        - { header: "Width (mm)", field: "carriageway_deck_width", format: "#,##0" }
+        - { header: "Cross Slope (%)", field: "cross_slope_pct", format: "0.00" }
+        - { header: "Scale", field: "scale" }
+    - title: "Uncertain_Raw_Records"
+      source_table: "uncertain_records"
+      header_color: "92400E"
+      columns:
+        - { header: "Source File", field: "source_pdf" }
+        - { header: "Page", field: "source_page" }
+        - { header: "Record Type", field: "record_type" }
+        - { header: "Raw Data", field: "raw_data_json" }
+        - { header: "Reason", field: "reason" }
+        - { header: "Status", field: "status" }

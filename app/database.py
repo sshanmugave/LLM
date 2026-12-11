@@ -332,6 +332,29 @@ def init_db():
         )
     """)
 
+    # Phase 4: Application key-value settings (active domain profile, etc.)
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS app_settings (
+            key TEXT PRIMARY KEY,
+            value TEXT NOT NULL,
+            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
+
+    # Phase 4: Raw Unrecognized / Uncertain Records (never silently dropped)
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS uncertain_records (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            source_pdf TEXT NOT NULL,
+            source_page INTEGER NOT NULL DEFAULT 1,
+            record_type TEXT NOT NULL,
+            raw_data_json TEXT NOT NULL,
+            reason TEXT,
+            status TEXT NOT NULL DEFAULT 'UNCERTAIN',
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
+
     # Phase 2: Extraction cache keyed by (file_hash + pipeline_version)
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS pipeline_cache (
